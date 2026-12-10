@@ -1,0 +1,6 @@
+client/build/
+launcher/bin/
+launcher/obj/
+dist/
+.vs/
+*.user

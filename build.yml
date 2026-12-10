@@ -1,0 +1,72 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write       # for build provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build overlay DLL (C++ / CMake / MSVC)
+        run: |
+          cmake -S client -B client/build -A x64
+          cmake --build client/build --config Release
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish launcher (single-file .exe with the DLL embedded)
+        run: >
+          dotnet publish launcher/QuartzLauncher.csproj -c Release -o dist
+          -p:ClientDllPath="${{ github.workspace }}\client\build\Release\QuartzOverlay.dll"
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist\QuartzClient.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  QuartzClient.exe" | Out-File dist\SHA256SUMS.txt -Encoding ascii
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/QuartzClient.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuartzClient
+          path: |
+            dist/QuartzClient.exe
+            dist/SHA256SUMS.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: QuartzClient
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/QuartzClient.exe
+            dist/SHA256SUMS.txt
